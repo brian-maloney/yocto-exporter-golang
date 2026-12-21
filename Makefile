@@ -29,7 +29,11 @@ ifeq ($(GOOS),linux)
     endif
     ifeq ($(GOARCH),arm)
         LIB_PATH_REL = linux/armhf
-        EXTRA_MAKE_FLAGS = OPTS_ARMHF="-DBUILD_ARMHF -D_GNU_SOURCE"
+        # yoctolib's GNUmakefile compiles armhf without optimisation. At -O0
+        # gcc reserves a frame-pointer register, which leaves too few for the
+        # bundled mbedtls bignum inline asm ("impossible constraints"), so
+        # build with -O2 as upstream already does for armel.
+        EXTRA_MAKE_FLAGS = OPTS_ARMHF="-DBUILD_ARMHF -D_GNU_SOURCE -O2"
     endif
     LIB_YOCTO_TARGET = $(LIB_PATH_REL)/libyocto-static.a
     LIB_YAPI_TARGET = $(LIB_PATH_REL)/yapi/libyapi-static.a
