@@ -1,5 +1,10 @@
-# Use a Go builder image
-FROM golang:1.27-trixie AS builder
+# Use a Go builder image.
+# The builder's glibc sets the minimum glibc of the released standalone
+# binaries, so build on Debian 12 (bookworm, glibc 2.36) for compatibility with
+# older hosts. glibc is backward compatible, so the binary runs unchanged on the
+# newer trixie runtime image below. The builder must never be newer than the
+# runtime image.
+FROM golang:1.27-bookworm AS builder
 
 ARG YOCTOLIB_VERSION=v2.1.17561
 
