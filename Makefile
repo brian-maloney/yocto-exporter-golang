@@ -65,15 +65,29 @@ yoctolib_cpp:
 $(LIB_YOCTO): yoctolib_cpp
 	cd yoctolib_cpp/Binaries && $(MAKE) -f GNUmakefile $(LIB_YOCTO_TARGET) $(LIB_YAPI_TARGET) $(EXTRA_MAKE_FLAGS)
 
-# Go build command
-build: $(LIB_YOCTO)
-	@mkdir -p $(GOMODCACHE) $(GOCACHE)
-	export GOMODCACHE=$(GOMODCACHE) && \
-	export GOCACHE=$(GOCACHE) && \
+# Environment shared by every go command that has to compile the cgo wrapper
+GO_ENV = GOMODCACHE=$(GOMODCACHE) GOCACHE=$(GOCACHE) \
 	CGO_CFLAGS="-I$(PWD)/yoctolib_cpp/Sources" \
 	CGO_CXXFLAGS="-I$(PWD)/yoctolib_cpp/Sources" \
-	CGO_LDFLAGS="-L$(PWD)/$(LIB_DIR) -L$(PWD)/$(YAPI_LIB_DIR) -lyocto-static -lyapi-static" \
-	go build -ldflags "$(LDFLAGS)" -o yocto-exporter
+	CGO_LDFLAGS="-L$(PWD)/$(LIB_DIR) -L$(PWD)/$(YAPI_LIB_DIR) -lyocto-static -lyapi-static"
+
+$(GOMODCACHE) $(GOCACHE):
+	@mkdir -p $@
+
+# Go build command
+build: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go build -ldflags "$(LDFLAGS)" -o yocto-exporter
+
+# Run unit tests (needs the Yoctopuce libraries to link the cgo wrapper)
+test: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go test -race -count=1 ./...
+
+vet: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go vet ./...
+
+# Fail if go.mod/go.sum are not tidy
+tidy-check: | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go mod tidy -diff
 
 version:
 	@echo $(VERSION)
@@ -83,4 +97,4 @@ clean:
 	rm -f yocto-exporter
 	rm -rf $(GO_CACHE_DIR)
 
-.PHONY: all build clean
+.PHONY: all build test vet tidy-check version clean

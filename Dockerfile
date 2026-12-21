@@ -1,10 +1,10 @@
 # Use a Go builder image
-FROM golang:1.25-bookworm AS builder
+FROM golang:1.27-trixie AS builder
 
-ARG YOCTOLIB_VERSION=v2.1.6320
+ARG YOCTOLIB_VERSION=v2.1.17561
 
 # Install build dependencies
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     libusb-1.0-0-dev \
     git \
@@ -33,9 +33,9 @@ RUN if [ -n "$VERSION" ]; then \
     fi && strip yocto-exporter
 
 # Final stage: minimal runtime image
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
-RUN apt-get update && apt-get install -y \
+RUN apt-get update && apt-get install -y --no-install-recommends \
     libusb-1.0-0 \
     ca-certificates \
     && rm -rf /var/lib/apt/lists/*
