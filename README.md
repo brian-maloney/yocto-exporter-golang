@@ -1,5 +1,7 @@
 # Yocto Exporter (Golang Version)
 
+[![CI](https://github.com/brian-maloney/yocto-exporter-golang/actions/workflows/ci.yml/badge.svg)](https://github.com/brian-maloney/yocto-exporter-golang/actions/workflows/ci.yml)
+
 A Prometheus exporter for Yoctopuce sensors, written in Go. This project is a Go-based implementation of the original [Python Yocto Exporter](https://github.com/brian-maloney/yocto-exporter).
 
 ## Features
@@ -8,7 +10,7 @@ A Prometheus exporter for Yoctopuce sensors, written in Go. This project is a Go
 - **Multi-Device Support**: Correctly handles multiple identical sensors on the same or different devices using labels for `hardwareId`.
 - **Unit Overrides**: Flexible unit overriding via command line to ensure compatibility with existing deployments or to fix encoding issues.
 - **One-shot Mode**: Output metrics once to stdout and exit—perfect for debugging and automation scripts.
-- **Dockerized**: Multi-stage Docker builds provide a minimal runtime image (~25MB).
+- **Dockerized**: Multi-stage Docker build on a slim Debian runtime image, published for amd64, arm64, 386 and armv7.
 - **High Performance**: Uses the native Yoctopuce C++ library via `cgo` for efficient device communication.
 - **Version Reporting**: Includes a `-version` flag to track the specific build and git commit.
 
@@ -16,19 +18,26 @@ A Prometheus exporter for Yoctopuce sensors, written in Go. This project is a Go
 
 ### Prerequisites
 
-- Go 1.23 or later
-- A C++ compiler (gcc/g++)
-- `libusb-1.0` development headers
+- Go 1.26 or later
+- A C++ compiler (gcc/g++, or Xcode command line tools on macOS)
+- `libusb-1.0` development headers (Linux)
+- The [Yoctopuce C++ library](https://github.com/yoctopuce/yoctolib_cpp), cloned into `yoctolib_cpp/` (the version used for releases is pinned as `YOCTOLIB_VERSION` in the `Dockerfile`)
 
 ### From Source
 
 ```bash
-# Clone the repository and its submodules
-git clone --recursive https://github.com/brian-maloney/yocto-exporter-golang.git
+git clone https://github.com/brian-maloney/yocto-exporter-golang.git
 cd yocto-exporter-golang
+
+# Fetch the Yoctopuce C++ library at the pinned version
+git clone --depth 1 --branch "$(sed -n 's/^ARG YOCTOLIB_VERSION=//p' Dockerfile)" \
+    https://github.com/yoctopuce/yoctolib_cpp.git
 
 # Build the binary
 make
+
+# Run vet and the unit tests
+make vet test
 ```
 
 ### Docker

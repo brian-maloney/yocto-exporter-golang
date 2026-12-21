@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version: stable
+          # The Makefile keeps its own module/build cache under .cache
+          cache: false
+
+      - name: Install libusb
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libusb-1.0-0-dev
+
+      - name: Fetch Yoctopuce library
+        run: |
+          YOCTOLIB_VERSION=$(sed -n 's/^ARG YOCTOLIB_VERSION=//p' Dockerfile)
+          echo "Using yoctolib_cpp ${YOCTOLIB_VERSION}"
+          git clone --depth 1 --branch "${YOCTOLIB_VERSION}" https://github.com/yoctopuce/yoctolib_cpp.git
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l *.go)
+          if [ -n "$unformatted" ]; then
+            gofmt -d $unformatted
+            exit 1
+          fi
+
+      - name: Check go.mod is tidy
+        run: make tidy-check
+
+      - name: Vet
+        run: make vet
+
+      - name: Test
+        run: make test
+
+      - name: Build
+        run: make
+
+      - name: Smoke test
+        run: ./yocto-exporter -version
+
+  docker:
+    name: Docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            arch: amd64
+            runner: ubuntu-24.04
+          - platform: linux/arm64
+            arch: arm64
+            runner: ubuntu-24.04-arm
+          - platform: linux/386
+            arch: 386
+            runner: ubuntu-24.04
+          - platform: linux/arm/v7
+            arch: armv7
+            runner: ubuntu-24.04-arm
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          push: false
+          load: true
+          provenance: false
+          tags: yocto-exporter:ci
+          build-args: |
+            VERSION=ci-${{ github.sha }}
+
+      - name: Smoke test
+        run: docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci -version

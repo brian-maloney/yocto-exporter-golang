@@ -13,3 +13,18 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    groups:
+      # Keep the builder and runtime images on the same Debian release so the
+      # binary's GLIBC requirement always matches the runtime image.
+      base-images:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    groups:
+      actions:
+        patterns:
+          - "*"
