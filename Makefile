@@ -23,6 +23,11 @@ ifeq ($(GOOS),linux)
     endif
     ifeq ($(GOARCH),arm64)
         LIB_PATH_REL = linux/aarch64
+        # yoctolib's GNUmakefile compiles aarch64 with -march=native, which
+        # ties the library to the build machine's CPU (on CI, the runner's
+        # Neoverse cores) and can SIGILL on older boards such as the Pi 4.
+        # Target baseline ARMv8-A instead.
+        EXTRA_MAKE_FLAGS = OPTS_AARCH64="-march=armv8-a -DBUILD_AARCH64 -D_GNU_SOURCE -O2"
     endif
     ifeq ($(GOARCH),386)
         LIB_PATH_REL = linux/i386
@@ -57,6 +62,16 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
+# STATIC=1 links a fully static binary (libc, libstdc++, libusb). It is meant
+# for musl-based builds (see Dockerfile.static); a static glibc binary cannot
+# reliably resolve host names.
+STATIC ?= 0
+GO_BUILD_FLAGS =
+ifeq ($(STATIC),1)
+    LDFLAGS += -linkmode=external -extldflags=-static
+    GO_BUILD_FLAGS += -tags=netgo,osusergo
+endif
+
 all: build
 
 # Ensure submodules or dependencies are present
@@ -80,7 +95,7 @@ $(GOMODCACHE) $(GOCACHE):
 
 # Go build command
 build: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
-	$(GO_ENV) go build -ldflags "$(LDFLAGS)" -o yocto-exporter
+	$(GO_ENV) go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o yocto-exporter
 
 # Run unit tests (needs the Yoctopuce libraries to link the cgo wrapper)
 test: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
