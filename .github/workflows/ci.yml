@@ -92,6 +92,24 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Some arm64 runners have CPUs without 32-bit support, so whether armv7
+      # code runs natively depends on the machine. Emulate it where it doesn't.
+      - name: Check for native armv7 support
+        id: armv7
+        if: matrix.arch == 'armv7'
+        run: |
+          if docker run --rm --platform linux/arm/v7 alpine:latest true; then
+            echo "native=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "native=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up QEMU
+        if: steps.armv7.outputs.native == 'false'
+        uses: docker/setup-qemu-action@v4
+        with:
+          platforms: linux/arm/v7
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
