@@ -55,6 +55,7 @@ func main() {
 	var (
 		listenAddress = flag.String("listen-address", ":8000", "The address to listen on for HTTP requests.")
 		metricsPath   = flag.String("metrics-path", "/metrics", "Path under which to serve metrics.")
+		metricPrefix  = flag.String("metric-prefix", "", "Prefix for the name of every sensor metric (e.g., 'yoctopuce_').")
 		hubURL        = flag.String("hub-url", "usb", "Yoctopuce Hub URL (e.g., 'usb', '127.0.0.1:4444', '192.168.1.10').")
 		oneshot       = flag.Bool("oneshot", false, "Run once and output metrics to stdout, then exit.")
 		showVersion   = flag.Bool("version", false, "Print version information and exit.")
@@ -86,8 +87,14 @@ func main() {
 		os.Exit(0)
 	}
 
+	if err := validateMetricPrefix(*metricPrefix); err != nil {
+		fmt.Printf("Metric prefix error: %v\n", err)
+		os.Exit(1)
+	}
+
 	// Create a custom collector that reads every sensor on each scrape
 	exporter := &YoctoExporter{
+		metricPrefix:  *metricPrefix,
 		unitOverrides: unitOverrides,
 	}
 
@@ -165,6 +172,7 @@ func main() {
 // YoctoExporter is a prometheus.Collector that reads every Yoctopuce sensor
 // on each scrape.
 type YoctoExporter struct {
+	metricPrefix  string
 	unitOverrides map[string]string
 
 	// mu serializes scrapes: the Yoctopuce API is not safe for concurrent
@@ -201,7 +209,7 @@ func (e *YoctoExporter) Collect(ch chan<- prometheus.Metric) {
 
 		val := float64(C.yocto_GetCurrentValue(s))
 
-		if m, err := newSensorMetric(funcId, unit, hwId, val); err != nil {
+		if m, err := newSensorMetric(e.metricPrefix, funcId, unit, hwId, val); err != nil {
 			log.Printf("Skipping sensor %s: %v", hwId, err)
 		} else {
 			ch <- m
@@ -220,12 +228,22 @@ func (e *YoctoExporter) resolveUnit(funcId, reported string) string {
 	return strings.ToValidUTF8(reported, "?")
 }
 
+// validateMetricPrefix checks that prefix can start a metric name. An empty
+// prefix leaves the names unchanged.
+func validateMetricPrefix(prefix string) error {
+	if prefix != "" && !metricNameRE.MatchString(prefix) {
+		return fmt.Errorf("invalid prefix %q: only letters, digits, '_' and ':' are allowed, and it cannot start with a digit", prefix)
+	}
+	return nil
+}
+
 // newSensorMetric builds the gauge sample for a single sensor reading. The
-// metric is named after the sensor's functionId and labelled with its unit
-// and hardwareId so identical sensors on different devices stay distinct.
-func newSensorMetric(funcId, unit, hwId string, val float64) (prometheus.Metric, error) {
+// metric is named after the sensor's functionId, preceded by prefix, and
+// labelled with its unit and hardwareId so identical sensors on different
+// devices stay distinct.
+func newSensorMetric(prefix, funcId, unit, hwId string, val float64) (prometheus.Metric, error) {
 	desc := prometheus.NewDesc(
-		funcId,
+		prefix+funcId,
 		"Current "+funcId+" reading",
 		[]string{"unit", "hardwareId"},
 		nil,
