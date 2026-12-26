@@ -79,7 +79,7 @@ func TestResolveUnit(t *testing.T) {
 }
 
 func TestNewSensorMetric(t *testing.T) {
-	m, err := newSensorMetric("temperature", "'C", "METEOMK1-D6150.temperature", 19.14)
+	m, err := newSensorMetric("", "temperature", "'C", "METEOMK1-D6150.temperature", 19.14)
 	if err != nil {
 		t.Fatalf("newSensorMetric: %v", err)
 	}
@@ -103,6 +103,29 @@ func TestNewSensorMetric(t *testing.T) {
 	}
 }
 
+func TestNewSensorMetricPrefix(t *testing.T) {
+	m, err := newSensorMetric("yoctopuce_", "temperature", "'C", "METEOMK1-D6150.temperature", 19.14)
+	if err != nil {
+		t.Fatalf("newSensorMetric: %v", err)
+	}
+	if !strings.Contains(m.Desc().String(), `fqName: "yoctopuce_temperature"`) {
+		t.Errorf("desc = %s", m.Desc())
+	}
+}
+
+func TestValidateMetricPrefix(t *testing.T) {
+	for _, prefix := range []string{"", "yoctopuce_", "home:yocto_", "_x1"} {
+		if err := validateMetricPrefix(prefix); err != nil {
+			t.Errorf("validateMetricPrefix(%q) = %v, want nil", prefix, err)
+		}
+	}
+	for _, prefix := range []string{"1yocto_", "yocto-", "yocto.", "yocto ", "yocto_\n", "é_"} {
+		if err := validateMetricPrefix(prefix); err == nil {
+			t.Errorf("validateMetricPrefix(%q) = nil, want an error", prefix)
+		}
+	}
+}
+
 type reading struct {
 	funcId, unit, hwId string
 	value              float64
@@ -116,7 +139,7 @@ func (c staticCollector) Describe(chan<- *prometheus.Desc) {}
 
 func (c staticCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, r := range c {
-		m, err := newSensorMetric(r.funcId, r.unit, r.hwId, r.value)
+		m, err := newSensorMetric("", r.funcId, r.unit, r.hwId, r.value)
 		if err != nil {
 			panic(err)
 		}
