@@ -13,12 +13,6 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
-    groups:
-      # Bump the builder and runtime images together. The builder deliberately
-      # stays on an older Debian release than the runtime (see Dockerfile).
-      base-images:
-        patterns:
-          - "*"
 
   - package-ecosystem: "github-actions"
     directory: "/"

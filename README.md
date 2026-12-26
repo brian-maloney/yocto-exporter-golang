@@ -10,8 +10,9 @@ A Prometheus exporter for Yoctopuce sensors, written in Go. This project is a Go
 - **Multi-Device Support**: Correctly handles multiple identical sensors on the same or different devices using labels for `hardwareId`.
 - **Unit Overrides**: Flexible unit overriding via command line to ensure compatibility with existing deployments or to fix encoding issues.
 - **One-shot Mode**: Output metrics once to stdout and exit—perfect for debugging and automation scripts.
-- **Dockerized**: Multi-stage Docker build on a slim Debian runtime image, published for amd64, arm64, 386 and armv7.
+- **Dockerized**: The image contains nothing but the statically linked binary (about 10MB), published for amd64, arm64, 386 and armv7.
 - **High Performance**: Uses the native Yoctopuce C++ library via `cgo` for efficient device communication.
+- **Portable Binaries**: Linux release binaries are fully static (musl), so they run on any distribution regardless of its glibc version.
 - **Version Reporting**: Includes a `-version` flag to track the specific build and git commit.
 
 ## Installation
@@ -33,12 +34,17 @@ cd yocto-exporter-golang
 git clone --depth 1 --branch "$(sed -n 's/^ARG YOCTOLIB_VERSION=//p' Dockerfile)" \
     https://github.com/yoctopuce/yoctolib_cpp.git
 
+# Apply local fixes to the library
+for p in patches/*.patch; do git -C yoctolib_cpp apply "../$p"; done
+
 # Build the binary
 make
 
 # Run vet and the unit tests
 make vet test
 ```
+
+On Linux this links dynamically against the system's libc and libusb. The static release binaries are built by the `Dockerfile`.
 
 ### Docker
 

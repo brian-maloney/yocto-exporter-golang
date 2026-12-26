@@ -43,6 +43,7 @@ jobs:
           YOCTOLIB_VERSION=$(sed -n 's/^ARG YOCTOLIB_VERSION=//p' Dockerfile)
           echo "Using yoctolib_cpp ${YOCTOLIB_VERSION}"
           git clone --depth 1 --branch "${YOCTOLIB_VERSION}" https://github.com/yoctopuce/yoctolib_cpp.git
+          for p in patches/*.patch; do git -C yoctolib_cpp apply "../$p"; done
 
       - name: Check formatting
         run: |
@@ -107,47 +108,13 @@ jobs:
             VERSION=ci-${{ github.sha }}
 
       - name: Smoke test
-        run: docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci -version
-
-  docker-static:
-    name: Docker static (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: linux/arm64
-            arch: arm64
-            runner: ubuntu-24.04-arm
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
-      - name: Build static image
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.static
-          platforms: ${{ matrix.platform }}
-          push: false
-          load: true
-          provenance: false
-          tags: yocto-exporter:ci-static
-          build-args: |
-            VERSION=ci-${{ github.sha }}
-
-      - name: Smoke test
         run: |
-          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci-static -version
-          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci-static -oneshot
+          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci -version
+          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci -oneshot
           # A failed network-hub registration must report an error, not crash
           # (exercises the yoctolib joinable-threads patch)
           set +e
-          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci-static -hub-url 127.0.0.1:4444 -oneshot
+          docker run --rm --platform ${{ matrix.platform }} yocto-exporter:ci -hub-url 127.0.0.1:4444 -oneshot
           status=$?
           set -e
           echo "exit status: $status"
@@ -155,7 +122,7 @@ jobs:
 
       - name: Run static binary on other distributions
         run: |
-          id=$(docker create --platform ${{ matrix.platform }} yocto-exporter:ci-static)
+          id=$(docker create --platform ${{ matrix.platform }} yocto-exporter:ci)
           docker cp "$id":/root/yocto-exporter ./yocto-exporter
           docker rm "$id"
           for img in ubuntu:18.04 debian:bookworm-slim alpine:latest; do

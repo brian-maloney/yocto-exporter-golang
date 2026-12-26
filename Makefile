@@ -63,7 +63,7 @@ DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
 # STATIC=1 links a fully static binary (libc, libstdc++, libusb). It is meant
-# for musl-based builds (see Dockerfile.static); a static glibc binary cannot
+# for musl-based builds (see Dockerfile); a static glibc binary cannot
 # reliably resolve host names.
 STATIC ?= 0
 GO_BUILD_FLAGS =

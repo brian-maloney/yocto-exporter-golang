@@ -1,19 +1,29 @@
-# Use a Go builder image.
-# The builder's glibc sets the minimum glibc of the released standalone
-# binaries, so build on Debian 12 (bookworm, glibc 2.36) for compatibility with
-# older hosts. glibc is backward compatible, so the binary runs unchanged on the
-# newer trixie runtime image below. The builder must never be newer than the
-# runtime image.
-FROM golang:1.27-bookworm AS builder
+# syntax=docker/dockerfile:1
+#
+# Fully static build: musl libc, libstdc++ and libusb are all linked into the
+# binary, so it has no runtime dependencies and runs on any Linux regardless of
+# its glibc version. The runtime image is empty apart from the binary.
+
+FROM golang:1.27-alpine AS builder
 
 ARG YOCTOLIB_VERSION=v2.1.17561
+ARG LIBUSB_VERSION=1.0.30
+# SHA-256 of libusb-${LIBUSB_VERSION}.tar.bz2 (release signature checked
+# against the libusb project's KEYS file when this was pinned)
+ARG LIBUSB_SHA256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
 
-# Install build dependencies
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    build-essential \
-    libusb-1.0-0-dev \
-    git \
-    && rm -rf /var/lib/apt/lists/*
+RUN apk add --no-cache build-base linux-headers git
+
+# libusb from source, without udev: there is no static libudev, and udev is
+# not running inside containers anyway. Device discovery falls back to sysfs.
+WORKDIR /src
+ADD --checksum=sha256:${LIBUSB_SHA256} \
+    https://github.com/libusb/libusb/releases/download/v${LIBUSB_VERSION}/libusb-${LIBUSB_VERSION}.tar.bz2 \
+    /src/
+RUN tar xjf libusb-${LIBUSB_VERSION}.tar.bz2 \
+    && cd libusb-${LIBUSB_VERSION} \
+    && ./configure --prefix=/usr --disable-udev --enable-static --disable-shared \
+    && make -j"$(nproc)" install
 
 WORKDIR /app
 
@@ -23,28 +33,26 @@ RUN git clone --depth 1 --branch ${YOCTOLIB_VERSION} https://github.com/yoctopuc
 # Copy the project files (yoctolib_cpp is excluded via .dockerignore)
 COPY . .
 
-# Set cache directories to local app folder to avoid permission issues if any
+# Local fixes to yoctolib (see the comments inside each patch)
+RUN for p in patches/*.patch; do git -C yoctolib_cpp apply "../$p"; done
+
 ENV GOMODCACHE=/app/.cache/go-mod
 ENV GOCACHE=/app/.cache/go-build
 
 # Build argument for version injection
 ARG VERSION
 
-# Build the binary
-RUN if [ -n "$VERSION" ]; then \
-        make VERSION=${VERSION}; \
-    else \
-        make; \
-    fi && strip yocto-exporter
+# Build, then refuse to continue if the result is not actually static
+RUN make STATIC=1 ${VERSION:+VERSION=$VERSION} \
+    && strip yocto-exporter \
+    && if readelf -l yocto-exporter | grep -q INTERP; then \
+           echo "yocto-exporter is dynamically linked" >&2; exit 1; \
+       fi
 
-# Final stage: minimal runtime image
-FROM debian:trixie-slim
+# Final stage: nothing but the binary
+FROM scratch
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    libusb-1.0-0 \
-    ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
-
+# The release workflow extracts the binary from this path
 WORKDIR /root/
 COPY --from=builder /app/yocto-exporter .
 
