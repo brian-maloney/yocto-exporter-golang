@@ -66,6 +66,7 @@ docker build -t yocto-exporter .
 | `-hub-url` | Yoctopuce Hub URL (e.g., `usb`, `127.0.0.1:4444`, `192.168.1.10`) | `usb` |
 | `-listen-address` | The address to listen on for HTTP requests | `:8000` |
 | `-metrics-path` | Path under which to serve metrics | `/metrics` |
+| `-metric-prefix` | Prefix for the name of every sensor metric (e.g., `yoctopuce_`) | |
 | `-override-unit` | Override unit for a specific functionId (e.g., `temperature='C`). Can be repeated. | |
 | `-oneshot` | Run once and output metrics to stdout, then exit | `false` |
 | `-remote-write-url` | Remote-write endpoint to push sensor readings to; disabled if empty | |
@@ -89,6 +90,11 @@ docker build -t yocto-exporter .
 **Overriding temperature units for legacy compatibility:**
 ```bash
 ./yocto-exporter -override-unit temperature="'C"
+```
+
+**Prefixing metric names (`temperature` becomes `yoctopuce_temperature`):**
+```bash
+./yocto-exporter -metric-prefix yoctopuce_
 ```
 
 **Testing sensor discovery:**
@@ -121,7 +127,7 @@ With `-remote-write-url` set, the exporter pushes sensor readings in addition to
 
 ## Metrics
 
-The exporter exposes metrics for every sensor function discovered. The metric name corresponds to the `functionId` of the sensor.
+The exporter exposes metrics for every sensor function discovered. The metric name corresponds to the `functionId` of the sensor, preceded by `-metric-prefix` if set. The prefix applies to `/metrics`, `-oneshot` and remote write alike, but not to the exporter's own `go_*` and `process_*` metrics. `-override-unit` always takes the `functionId` without the prefix.
 
 ```text
 # HELP temperature Current temperature reading
