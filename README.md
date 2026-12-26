@@ -9,8 +9,9 @@ A Prometheus exporter for Yoctopuce sensors, written in Go. This project is a Go
 - **Multi-Sensor Support**: Automatically discovers all supported Yoctopuce sensors (Temperature, Humidity, Pressure, Light, etc.).
 - **Multi-Device Support**: Correctly handles multiple identical sensors on the same or different devices using labels for `hardwareId`.
 - **Unit Overrides**: Flexible unit overriding via command line to ensure compatibility with existing deployments or to fix encoding issues.
+- **Remote Write**: Optionally pushes readings to any Prometheus [Remote-Write 1.0](https://prometheus.io/docs/specs/prw/remote_write_spec/) receiver, for sensors that Prometheus cannot scrape directly.
 - **One-shot Mode**: Output metrics once to stdout and exit—perfect for debugging and automation scripts.
-- **Dockerized**: The image contains nothing but the statically linked binary (about 10MB), published for amd64, arm64, 386 and armv7.
+- **Dockerized**: The image contains only the statically linked binary and CA certificates (about 10MB), published for amd64, arm64, 386 and armv7.
 - **High Performance**: Uses the native Yoctopuce C++ library via `cgo` for efficient device communication.
 - **Portable Binaries**: Linux release binaries are fully static (musl), so they run on any distribution regardless of its glibc version.
 - **Version Reporting**: Includes a `-version` flag to track the specific build and git commit.
@@ -67,6 +68,15 @@ docker build -t yocto-exporter .
 | `-metrics-path` | Path under which to serve metrics | `/metrics` |
 | `-override-unit` | Override unit for a specific functionId (e.g., `temperature='C`). Can be repeated. | |
 | `-oneshot` | Run once and output metrics to stdout, then exit | `false` |
+| `-remote-write-url` | Remote-write endpoint to push sensor readings to; disabled if empty | |
+| `-remote-write-interval` | How often to read the sensors and push the readings | `15s` |
+| `-remote-write-timeout` | Timeout for each remote-write request | `30s` |
+| `-remote-write-queue-size` | Number of intervals to buffer while the endpoint is unavailable | `1000` |
+| `-remote-write-label` | Label to add to every pushed series (e.g., `job=yocto`). Can be repeated. | |
+| `-remote-write-header` | HTTP header to add to each request (e.g., `X-Scope-OrgID=home`). Can be repeated. | |
+| `-remote-write-username` | Username for basic authentication | |
+| `-remote-write-password-file` | File containing the basic authentication password | |
+| `-remote-write-bearer-token-file` | File containing a bearer token | |
 | `-version` | Print version information and exit | `false` |
 
 ### Examples
@@ -90,6 +100,24 @@ docker build -t yocto-exporter .
 ```bash
 docker run --rm -p 8000:8000 yocto-exporter:latest -hub-url usb
 ```
+
+**Pushing to Prometheus with remote write:**
+```bash
+./yocto-exporter -remote-write-url http://prometheus:9090/api/v1/write \
+    -remote-write-label job=yocto -remote-write-label instance=greenhouse
+```
+
+## Remote Write
+
+With `-remote-write-url` set, the exporter pushes sensor readings in addition to serving them on `/metrics`. Prometheus itself accepts them when started with `--web.enable-remote-write-receiver`.
+
+- Only sensor readings are pushed, not the exporter's own `go_*` and `process_*` metrics.
+- Prometheus adds `job` and `instance` labels when scraping but not to pushed series. Set them with `-remote-write-label` if you need them.
+- Network errors and `5xx` or `429` responses are retried with exponential backoff. Meanwhile new readings are queued in memory, and the oldest are dropped once the queue is full. Other error responses are logged and those readings are dropped, as the specification requires.
+- Series are marked stale when a sensor disappears and when the exporter shuts down cleanly.
+- Redirects are not followed, so use the endpoint's final URL.
+- Credential files are read once at startup.
+- `-oneshot` only prints metrics and never pushes them.
 
 ## Metrics
 

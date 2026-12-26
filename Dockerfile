@@ -2,7 +2,8 @@
 #
 # Fully static build: musl libc, libstdc++ and libusb are all linked into the
 # binary, so it has no runtime dependencies and runs on any Linux regardless of
-# its glibc version. The runtime image is empty apart from the binary.
+# its glibc version. The runtime image holds only the binary and
+# the CA certificates needed for remote write over HTTPS.
 
 FROM golang:1.27-alpine AS builder
 
@@ -12,7 +13,7 @@ ARG LIBUSB_VERSION=1.0.30
 # against the libusb project's KEYS file when this was pinned)
 ARG LIBUSB_SHA256=fea36f34f9156400209595e300840767ab1a385ede1dc7ee893015aea9c6dbaf
 
-RUN apk add --no-cache build-base linux-headers git
+RUN apk add --no-cache build-base ca-certificates linux-headers git
 
 # libusb from source, without udev: there is no static libudev, and udev is
 # not running inside containers anyway. Device discovery falls back to sysfs.
@@ -49,8 +50,10 @@ RUN make STATIC=1 ${VERSION:+VERSION=$VERSION} \
            echo "yocto-exporter is dynamically linked" >&2; exit 1; \
        fi
 
-# Final stage: nothing but the binary
+# Final stage: just the binary and CA certificates
 FROM scratch
+
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
 # The release workflow extracts the binary from this path
 WORKDIR /root/

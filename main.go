@@ -11,14 +11,17 @@ package main
 import "C"
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unsafe"
 
@@ -56,9 +59,23 @@ func main() {
 		oneshot       = flag.Bool("oneshot", false, "Run once and output metrics to stdout, then exit.")
 		showVersion   = flag.Bool("version", false, "Print version information and exit.")
 		unitOverrides = make(stringMap)
+		rwLabels      = make(stringMap)
+		rwHeaders     = make(stringMap)
+		rwConfig      remoteWriteConfig
 	)
 	flag.Var(&unitOverrides, "override-unit", "Override unit for a specific functionId (e.g., -override-unit temperature='C). Can be repeated.")
+	flag.StringVar(&rwConfig.url, "remote-write-url", "", "Prometheus remote-write endpoint to push sensor readings to (e.g., 'http://prometheus:9090/api/v1/write'). Disabled if empty.")
+	flag.DurationVar(&rwConfig.interval, "remote-write-interval", 15*time.Second, "How often to read the sensors and push the readings.")
+	flag.DurationVar(&rwConfig.timeout, "remote-write-timeout", 30*time.Second, "Timeout for each remote-write request.")
+	flag.IntVar(&rwConfig.queueSize, "remote-write-queue-size", 1000, "Number of intervals to buffer while the remote-write endpoint is unavailable. The oldest readings are dropped when full.")
+	flag.Var(&rwLabels, "remote-write-label", "Label to add to every pushed series (e.g., -remote-write-label job=yocto). Can be repeated.")
+	flag.Var(&rwHeaders, "remote-write-header", "HTTP header to add to remote-write requests (e.g., -remote-write-header X-Scope-OrgID=home). Can be repeated.")
+	flag.StringVar(&rwConfig.username, "remote-write-username", "", "Username for remote-write basic authentication.")
+	flag.StringVar(&rwConfig.passwordFile, "remote-write-password-file", "", "File containing the password for remote-write basic authentication.")
+	flag.StringVar(&rwConfig.bearerTokenFile, "remote-write-bearer-token-file", "", "File containing the bearer token for remote-write authentication.")
 	flag.Parse()
+	rwConfig.labels = rwLabels
+	rwConfig.headers = rwHeaders
 
 	if *showVersion {
 		fmt.Printf("yocto-exporter version: %s\n", version)
@@ -67,6 +84,24 @@ func main() {
 		fmt.Printf("Built:                  %s\n", date)
 		fmt.Printf("OS/Arch:                %s/%s\n", runtime.GOOS, runtime.GOARCH)
 		os.Exit(0)
+	}
+
+	// Create a custom collector that reads every sensor on each scrape
+	exporter := &YoctoExporter{
+		unitOverrides: unitOverrides,
+	}
+
+	var writer *remoteWriter
+	if rwConfig.url != "" && !*oneshot {
+		// Push only the sensor readings, not the exporter's own runtime metrics
+		reg := prometheus.NewRegistry()
+		reg.MustRegister(exporter)
+
+		var err error
+		if writer, err = newRemoteWriter(rwConfig, reg); err != nil {
+			fmt.Printf("Remote write configuration error: %v\n", err)
+			os.Exit(1)
+		}
 	}
 
 	errmsg := C.malloc(256)
@@ -80,11 +115,6 @@ func main() {
 		os.Exit(1)
 	}
 	defer C.yocto_FreeAPI()
-
-	// Create a custom collector that reads every sensor on each scrape
-	exporter := &YoctoExporter{
-		unitOverrides: unitOverrides,
-	}
 
 	if *oneshot {
 		reg := prometheus.NewRegistry()
@@ -114,7 +144,22 @@ func main() {
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	fmt.Printf("Starting exporter on %s%s monitoring hub '%s'\n", *listenAddress, *metricsPath, *hubURL)
-	log.Fatal(server.ListenAndServe())
+	if writer == nil {
+		log.Fatal(server.ListenAndServe())
+	}
+
+	go func() {
+		log.Fatal(server.ListenAndServe())
+	}()
+
+	// On shutdown the writer flushes its queue and marks its series stale
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	context.AfterFunc(ctx, stop) // a second signal exits immediately
+	fmt.Printf("Pushing to %s every %s\n", writer.url.Redacted(), writer.interval)
+	writer.run(ctx)
+	// Exit directly: a scrape may still be using the Yoctopuce API, so it is
+	// not safe to run the deferred cleanup
+	os.Exit(0)
 }
 
 // YoctoExporter is a prometheus.Collector that reads every Yoctopuce sensor
