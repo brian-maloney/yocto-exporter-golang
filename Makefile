@@ -23,13 +23,22 @@ ifeq ($(GOOS),linux)
     endif
     ifeq ($(GOARCH),arm64)
         LIB_PATH_REL = linux/aarch64
+        # yoctolib's GNUmakefile compiles aarch64 with -march=native, which
+        # ties the library to the build machine's CPU (on CI, the runner's
+        # Neoverse cores) and can SIGILL on older boards such as the Pi 4.
+        # Target baseline ARMv8-A instead.
+        EXTRA_MAKE_FLAGS = OPTS_AARCH64="-march=armv8-a -DBUILD_AARCH64 -D_GNU_SOURCE -O2"
     endif
     ifeq ($(GOARCH),386)
         LIB_PATH_REL = linux/i386
     endif
     ifeq ($(GOARCH),arm)
         LIB_PATH_REL = linux/armhf
-        EXTRA_MAKE_FLAGS = OPTS_ARMHF="-DBUILD_ARMHF -D_GNU_SOURCE"
+        # yoctolib's GNUmakefile compiles armhf without optimisation. At -O0
+        # gcc reserves a frame-pointer register, which leaves too few for the
+        # bundled mbedtls bignum inline asm ("impossible constraints"), so
+        # build with -O2 as upstream already does for armel.
+        EXTRA_MAKE_FLAGS = OPTS_ARMHF="-DBUILD_ARMHF -D_GNU_SOURCE -O2"
     endif
     LIB_YOCTO_TARGET = $(LIB_PATH_REL)/libyocto-static.a
     LIB_YAPI_TARGET = $(LIB_PATH_REL)/yapi/libyapi-static.a
@@ -53,6 +62,16 @@ COMMIT ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo "unknown")
 DATE ?= $(shell date -u +"%Y-%m-%dT%H:%M:%SZ")
 LDFLAGS := -X main.version=$(VERSION) -X main.commit=$(COMMIT) -X main.date=$(DATE)
 
+# STATIC=1 links a fully static binary (libc, libstdc++, libusb). It is meant
+# for musl-based builds (see Dockerfile); a static glibc binary cannot
+# reliably resolve host names.
+STATIC ?= 0
+GO_BUILD_FLAGS =
+ifeq ($(STATIC),1)
+    LDFLAGS += -linkmode=external -extldflags=-static
+    GO_BUILD_FLAGS += -tags=netgo,osusergo
+endif
+
 all: build
 
 # Ensure submodules or dependencies are present
@@ -65,15 +84,29 @@ yoctolib_cpp:
 $(LIB_YOCTO): yoctolib_cpp
 	cd yoctolib_cpp/Binaries && $(MAKE) -f GNUmakefile $(LIB_YOCTO_TARGET) $(LIB_YAPI_TARGET) $(EXTRA_MAKE_FLAGS)
 
-# Go build command
-build: $(LIB_YOCTO)
-	@mkdir -p $(GOMODCACHE) $(GOCACHE)
-	export GOMODCACHE=$(GOMODCACHE) && \
-	export GOCACHE=$(GOCACHE) && \
+# Environment shared by every go command that has to compile the cgo wrapper
+GO_ENV = GOMODCACHE=$(GOMODCACHE) GOCACHE=$(GOCACHE) \
 	CGO_CFLAGS="-I$(PWD)/yoctolib_cpp/Sources" \
 	CGO_CXXFLAGS="-I$(PWD)/yoctolib_cpp/Sources" \
-	CGO_LDFLAGS="-L$(PWD)/$(LIB_DIR) -L$(PWD)/$(YAPI_LIB_DIR) -lyocto-static -lyapi-static" \
-	go build -ldflags "$(LDFLAGS)" -o yocto-exporter
+	CGO_LDFLAGS="-L$(PWD)/$(LIB_DIR) -L$(PWD)/$(YAPI_LIB_DIR) -lyocto-static -lyapi-static"
+
+$(GOMODCACHE) $(GOCACHE):
+	@mkdir -p $@
+
+# Go build command
+build: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go build $(GO_BUILD_FLAGS) -ldflags "$(LDFLAGS)" -o yocto-exporter
+
+# Run unit tests (needs the Yoctopuce libraries to link the cgo wrapper)
+test: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go test -race -count=1 ./...
+
+vet: $(LIB_YOCTO) | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go vet ./...
+
+# Fail if go.mod/go.sum are not tidy
+tidy-check: | $(GOMODCACHE) $(GOCACHE)
+	$(GO_ENV) go mod tidy -diff
 
 version:
 	@echo $(VERSION)
@@ -83,4 +116,4 @@ clean:
 	rm -f yocto-exporter
 	rm -rf $(GO_CACHE_DIR)
 
-.PHONY: all build clean
+.PHONY: all build test vet tidy-check version clean

@@ -1,3 +1,4 @@
 yoctolib_cpp
 .cache
 yocto-exporter
+yocto-exporter-linux-*

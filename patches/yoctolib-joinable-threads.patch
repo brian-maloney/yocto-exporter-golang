@@ -1,0 +1,21 @@
+diff --git a/Sources/yapi/ythread.c b/Sources/yapi/ythread.c
+index d5c37221..5dc1da2f 100644
+--- a/Sources/yapi/ythread.c
++++ b/Sources/yapi/ythread.c
+@@ -304,7 +304,16 @@ int yThreadCreateNamed(yThread *yth, const char *name, void* (*fun)(void *), voi
+     if (yth->st == YTHREAD_NOT_STARTED) {
+         yth->ctx = arg;
+         yCreateEvent(&yth->ev);
++#ifdef WINDOWS_API
+         if (yCreateDetachedThreadEx(&yth->th, name, fun, yth) < 0) {
++#else
++        // Create the thread joinable: yThreadKill() later calls
++        // yWaitEndThread() (pthread_join) on it, and joining a detached
++        // thread is undefined behaviour. glibc happens to tolerate it, but
++        // musl frees a detached thread's descriptor when it exits, so the
++        // join reads freed memory and crashes.
++        if (pthread_create(&yth->th, NULL, fun, yth) != 0) {
++#endif
+             yCloseEvent(&yth->ev);
+             return -1;
+         }

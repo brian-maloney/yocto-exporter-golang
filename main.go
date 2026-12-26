@@ -18,6 +18,8 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
+	"time"
 	"unsafe"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -79,10 +81,9 @@ func main() {
 	}
 	defer C.yocto_FreeAPI()
 
-	// Create a custom collector to update gauges on every scrape
+	// Create a custom collector that reads every sensor on each scrape
 	exporter := &YoctoExporter{
 		unitOverrides: unitOverrides,
-		gauges:        make(map[string]*prometheus.GaugeVec),
 	}
 
 	if *oneshot {
@@ -94,7 +95,7 @@ func main() {
 			log.Fatalf("Error gathering metrics: %v", err)
 		}
 
-		enc := expfmt.NewEncoder(os.Stdout, expfmt.FmtText)
+		enc := expfmt.NewEncoder(os.Stdout, expfmt.NewFormat(expfmt.TypeTextPlain))
 		for _, mf := range mfs {
 			if err := enc.Encode(mf); err != nil {
 				log.Fatalf("Error encoding metric: %v", err)
@@ -105,23 +106,40 @@ func main() {
 
 	prometheus.MustRegister(exporter)
 
-	http.Handle(*metricsPath, promhttp.Handler())
+	mux := http.NewServeMux()
+	mux.Handle(*metricsPath, promhttp.Handler())
+	server := &http.Server{
+		Addr:              *listenAddress,
+		Handler:           mux,
+		ReadHeaderTimeout: 10 * time.Second,
+	}
 	fmt.Printf("Starting exporter on %s%s monitoring hub '%s'\n", *listenAddress, *metricsPath, *hubURL)
-	log.Fatal(http.ListenAndServe(*listenAddress, nil))
+	log.Fatal(server.ListenAndServe())
 }
 
+// YoctoExporter is a prometheus.Collector that reads every Yoctopuce sensor
+// on each scrape.
 type YoctoExporter struct {
 	unitOverrides map[string]string
-	gauges        map[string]*prometheus.GaugeVec
+
+	// mu serializes scrapes: the Yoctopuce API is not safe for concurrent
+	// device enumeration from multiple goroutines.
+	mu sync.Mutex
 }
 
 func (e *YoctoExporter) Describe(ch chan<- *prometheus.Desc) {
-	// Dynamically described during Collect
+	// Metrics are discovered dynamically during Collect, which makes this an
+	// unchecked collector.
 }
 
 func (e *YoctoExporter) Collect(ch chan<- prometheus.Metric) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+
 	var errBuf [256]C.char
-	C.yocto_UpdateCheck(&errBuf[0], 256)
+	if res := C.yocto_UpdateCheck(&errBuf[0], 256); res != 0 {
+		log.Printf("Error updating device list: %s", C.GoString(&errBuf[0]))
+	}
 
 	s := C.yocto_FirstSensor()
 	for s != nil {
@@ -131,31 +149,41 @@ func (e *YoctoExporter) Collect(ch chan<- prometheus.Metric) {
 		funcId := C.GoString(&buf[0])
 
 		C.yocto_GetUnit(s, &buf[0], 256)
-		unit := strings.ToValidUTF8(C.GoString(&buf[0]), "?")
-		if override, ok := e.unitOverrides[funcId]; ok {
-			unit = override
-		}
+		unit := e.resolveUnit(funcId, C.GoString(&buf[0]))
 
 		C.yocto_GetHardwareId(s, &buf[0], 256)
 		hwId := C.GoString(&buf[0])
 
 		val := float64(C.yocto_GetCurrentValue(s))
 
-		gauge, ok := e.gauges[funcId]
-		if !ok {
-			gauge = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-				Name: funcId,
-				Help: "Current " + funcId + " reading",
-			}, []string{"unit", "hardwareId"})
-			e.gauges[funcId] = gauge
-		}
-
-		m, err := gauge.GetMetricWithLabelValues(unit, hwId)
-		if err == nil {
-			m.Set(val)
-			m.Collect(ch)
+		if m, err := newSensorMetric(funcId, unit, hwId, val); err != nil {
+			log.Printf("Skipping sensor %s: %v", hwId, err)
+		} else {
+			ch <- m
 		}
 
 		s = C.yocto_NextSensor(s)
 	}
+}
+
+// resolveUnit returns the configured override for funcId if there is one,
+// otherwise the unit reported by the device with invalid UTF-8 replaced.
+func (e *YoctoExporter) resolveUnit(funcId, reported string) string {
+	if override, ok := e.unitOverrides[funcId]; ok {
+		return override
+	}
+	return strings.ToValidUTF8(reported, "?")
+}
+
+// newSensorMetric builds the gauge sample for a single sensor reading. The
+// metric is named after the sensor's functionId and labelled with its unit
+// and hardwareId so identical sensors on different devices stay distinct.
+func newSensorMetric(funcId, unit, hwId string, val float64) (prometheus.Metric, error) {
+	desc := prometheus.NewDesc(
+		funcId,
+		"Current "+funcId+" reading",
+		[]string{"unit", "hardwareId"},
+		nil,
+	)
+	return prometheus.NewConstMetric(desc, prometheus.GaugeValue, val, unit, hwId)
 }

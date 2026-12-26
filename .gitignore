@@ -3,7 +3,7 @@ yoctolib_cpp/
 
 # Binaries
 yocto-exporter
-yocto-exporter-linux-arm64
+yocto-exporter-linux-*
 *.exe
 *.exe~
 *.dll
